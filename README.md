@@ -133,10 +133,10 @@ Open http://localhost:8080 and you are in the arena.
   container. It must be writable for UID 1000 (Kubernetes: `fsGroup: 1000`).
 - Run exactly **one replica**: the arena lives in memory.
 - A reverse proxy must forward `/ws` as a WebSocket.
-- `/healthz` is the health check. The image is based on `node:22-alpine` and
+- `/healthz` is the health check. The image is based on `node:26-alpine` and
   runs as a non-root user (UID 1000).
 
-Without a container: `cd server && npm ci && npm start`.
+Without a container: `cd server && npm ci && npm start`. `npm test` runs the server tests.
 
 Tags: `latest` is always the newest image. Every image also gets a fixed version
 `yyyy.mm.N`, e.g. `2026.12.1`, then `2026.12.2`. The same tag marks the commit in

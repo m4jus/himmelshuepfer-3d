@@ -57,6 +57,7 @@ const FILES = {
   '/icons/icon-512.png': [file('icons/icon-512.png'), 'image/png'],
   '/healthz': ['ok', 'text/plain']
 };
+for (const f of Object.values(FILES)) f.push('"' + crypto.createHash('sha256').update(f[0]).digest('base64url') + '"'); // ETag
 // Der Browser führt nur die eigenen Skripte aus, eingebettete nur mit passender Prüfsumme
 const hashes = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => "'sha256-" + crypto.createHash('sha256').update(m[1]).digest('base64') + "'");
 const HEADERS = {
@@ -68,7 +69,9 @@ const HEADERS = {
 const server = http.createServer((req, res) => {
   const f = FILES[(req.url || '/').split('?')[0]];
   if (!f || (req.method !== 'GET' && req.method !== 'HEAD')) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not found'); return; }
-  res.writeHead(200, { 'Content-Type': f[1], ...HEADERS });
+  const headers = { 'Content-Type': f[1], ETag: f[2], ...HEADERS };
+  if ((req.headers['if-none-match'] || '').includes(f[2])) { res.writeHead(304, headers); res.end(); return; }
+  res.writeHead(200, headers);
   res.end(req.method === 'HEAD' ? undefined : f[0]);
 });
 
@@ -81,7 +84,7 @@ const num = (v, lo, hi) => { v = typeof v === 'number' || typeof v === 'string' 
 const KEEP = 100, KEEP_RECENT = 500;
 const day = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
 const monday = () => day((new Date().getDay() + 6) % 7);
-let scores = [], fileOk = true;
+let scores = [], fileOk = true, readable = true;
 // Bester Eintrag pro Name seit einem Datum, absteigend
 function ranking(since = '') {
   const seen = new Set();
@@ -99,11 +102,12 @@ function loadScores() {
       .map(([s, n, w, d]) => ({ score: Math.round(num(s, 0, 1e6)), name: cleanName(n), world: WORLDS.includes(w) ? w : 'hell', date: /^\d{4}-\d\d-\d\d$/.test(d) ? d : '' }))
       .filter(e => e.score > 0 && e.name);
     tidy();
-  } catch (e) { if (e.code !== 'ENOENT') fail(e); }
+  } catch (e) { if (e.code !== 'ENOENT') { readable = false; fail(e); } }
   try { fs.mkdirSync(path.dirname(HIGHSCORE_FILE), { recursive: true }); fs.appendFileSync(HIGHSCORE_FILE, ''); } catch (e) { fail(e); }
 }
-function fail(e) { if (fileOk) console.error('High score file is not writable, scores last until restart only: ' + e.message); fileOk = false; }
+function fail(e) { if (fileOk) console.error('High score file is not usable, scores last until restart only: ' + e.message); fileOk = false; }
 function saveScores() {
+  if (!readable) return; // nicht lesbar heißt nicht leer: nie überschreiben
   const text = scores.map(e => [e.score, e.name, e.world, e.date].join('\t') + '\n').join(''), tmp = HIGHSCORE_FILE + '.tmp';
   try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, HIGHSCORE_FILE); fileOk = true; }
   catch (e) { try { fs.writeFileSync(HIGHSCORE_FILE, text); fileOk = true; } catch (err) { fail(err); } } // z. B. einzeln eingehängte Datei
@@ -161,7 +165,7 @@ function endRace() {
   for (const p of players.values()) if (p.alive) record(p);
   // Bei Gleichstand gewinnt, wer länger überlebt hat
   last = [...players.values()].filter(p => p.racing)
-    .sort((a, b) => b.score - a.score || (b.diedAt || now) - (a.diedAt || now)).map(p => p);
+    .sort((a, b) => b.score - a.score || (b.diedAt || now) - (a.diedAt || now));
   lastTeams = null;
   if (race.teams && last.length) {
     // Punkte zählen zusammen. Bei ungleicher Größe wird das kleinere Team hochgerechnet

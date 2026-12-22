@@ -1041,9 +1041,9 @@ if (!owned.includes(hat)) hat = 'nohat';
 if (!owned.includes(skin)) skin = 'blue';
 if (!owned.includes(trail)) trail = 'none';
 
-const today = (() => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); })();
+const dayNo = () => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
 const fmtDay = n => { const v = String(n); return v.slice(0, 4) + '-' + v.slice(4, 6) + '-' + v.slice(6, 8); };
-let mode = 'free', daySeed = today, ghost = null; // mode: free, daily, ghost, online
+let mode = 'free', daySeed = dayNo(), ghost = null; // mode: free, daily, ghost, online
 const hashM = /^#tag-(\d{8})(?:-(sky|hell|ice|space|sea))?$/.exec(location.hash);
 if (hashM) { mode = 'daily'; daySeed = +hashM[1]; }
 const dayKey = () => 'hh3d-day-' + daySeed + '-' + world;
@@ -1112,7 +1112,6 @@ const QUESTS = [
   { id: 'power', text: 'Grab 3 power-ups', goal: 3 }, { id: 'score', text: 'Score 25 in one run', goal: 25 },
   { id: 'runs', text: 'Finish 8 runs', goal: 8 }, { id: 'moving', text: 'Pass 3 moving windows', goal: 3 }
 ];
-const dayNo = () => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
 let quests = store.get('hh3d-quests', null);
 function questList() {
   const d = dayNo();
@@ -1145,7 +1144,7 @@ document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click'
   showCard(b.dataset.open);
 }));
 document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); showCard(backTo); }));
-document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); mode = b.dataset.mode; if (mode === 'daily' && !hashM) daySeed = today; renderMode(); }));
+document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); mode = b.dataset.mode; if (mode === 'daily' && !hashM) daySeed = dayNo(); renderMode(); }));
 
 // Popup-Text (Perfekt!, Medaille …)
 function pop(text) {
@@ -1392,6 +1391,7 @@ addEventListener('keyup', e => {
   if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.l = false;
   if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.r = false;
 });
+addEventListener('blur', () => { keys.l = keys.r = false; }); // das Loslassen kommt sonst nie an
 const XMAX = W / 2 - R - 0.2;
 function steerFrom(clientX) {
   const r = stage.getBoundingClientRect();
@@ -1653,9 +1653,7 @@ $('ghostGo').addEventListener('click', e => {
   if (!g) { $('ghostErr').textContent = /geist[23]?-/.test($('ghostIn').value) ? 'This ghost is from an older version with different walls.' : 'There is no ghost in there. Copy the whole message.'; return; }
   $('ghostErr').textContent = ''; loadGhost(g); start();
 });
-function ghostFromHash() { const g = parseGhost(location.hash); if (g && state !== 'play' && !counting) { loadGhost(g); showCard('startCard'); } }
-addEventListener('hashchange', ghostFromHash);
-ghostFromHash();
+function ghostFromHash() { const g = parseGhost(location.hash); if (g && state !== 'play' && !counting) { if (net.want) leaveArena(); loadGhost(g); showCard('startCard'); } }
 
 // ---------- Online-Arena (Server aus server/) ----------
 // Seite öffnen = dabei sein. Der Server startet die Rennen nach Zeit.
@@ -1677,7 +1675,8 @@ function netConnect() {
 }
 function netLost() {
   net.phase = ''; net.players = []; net.run++; endWatch(); clearOthers();
-  if (counting) { counting = false; showCard('arenaCard'); }
+  counting = false;
+  if (state === 'ready' && CARDS.every(c => !cardOpen(c))) showCard('arenaCard'); // sonst bliebe nach Countdown oder Zuschauen kein Menü übrig
   if (!net.want) return;
   // Kein Spielserver da (z. B. einfacher Webspace): still allein weiterspielen
   if (!net.ever && ++net.tries >= 3) { leaveArena(); $('modeInfo').textContent = 'No online server reachable. You are playing solo.'; return; }
@@ -1879,6 +1878,8 @@ $('onName').addEventListener('change', () => netSend({ t: 'name', name: myName }
 $('onName').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 $('goSolo').addEventListener('click', e => { e.stopPropagation(); leaveArena(); });
 document.querySelectorAll('[data-arena]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); enterArena(); }));
+addEventListener('hashchange', ghostFromHash);
+ghostFromHash();
 if (canOnline && mode === 'free') enterArena(); // Links zu Tageslevel oder Geist gehen vor
 
 // ---------- Größe ----------
@@ -1958,9 +1959,10 @@ function sim(dt) {
   updateOthers(dt);
   if (state === 'watch') dz = followWatched(dt);
   if (mode === 'online' && state === 'play' && (net.sendT += dt) >= 0.1) { net.sendT = 0; netSend({ t: 'pos', x: +p.x.toFixed(2), y: +p.y.toFixed(2), d: +dist.toFixed(1), s: score }); }
+  // Erst alle Mauern bewegen, dann die hinterste suchen: Sonst hängt der Mauerabstand von der Bildrate ab
+  if (state === 'play' || (state === 'ready' && !counting)) for (const w of walls) w.g.position.z += dz;
   let farZ = Math.min(...walls.map(w => w.g.position.z));
   for (const w of walls) {
-    if (state === 'play' || (state === 'ready' && !counting)) w.g.position.z += dz;
     const z = w.g.position.z;
     if (w.move) layoutWall(w);
     if (w.event) wallEvent(w, z, dt);
